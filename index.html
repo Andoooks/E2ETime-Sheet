@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>E2E-Total-Time-Sheet</title>
+    <title>E2E Total-Time-Sheet</title>
     <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-database-compat.js"></script>
 
@@ -24,6 +24,7 @@
         button { cursor: pointer; border: none; border-radius: 4px; font-weight: bold; transition: 0.2s; padding: 10px; }
         .btn-now { background: #6c757d; color: white; font-size: 10px; margin-top: 5px; width: 100%; }
         .btn-add { width: 100%; margin: 10px 0; background: #333; color: white; height: 45px; }
+        .btn-add:disabled { background: #ccc; cursor: not-allowed; }
         .live-feed { margin-top: 10px; height: 180px; overflow-y: auto; background: #fafafa; border: 1px inset #eee; padding: 10px; border-radius: 5px; font-size: 0.85em; }
         .data-card { background: white; border: 1px solid #ddd; padding: 8px; margin-bottom: 8px; border-radius: 4px; border-left: 4px solid #333; }
         .actions { margin-top: 30px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
@@ -55,8 +56,9 @@
                 <div class="time-box"><label>Start</label><input type="time" id="start-left"><button class="btn-now" onclick="setTime('start-left')">NOW</button></div>
                 <div class="time-box"><label>End</label><input type="time" id="end-left"><button class="btn-now" onclick="setTime('end-left')">NOW</button></div>
             </div>
-            <input type="text" id="maint-left" placeholder="Maintenance/Notes (Optional)">
-            <button class="btn-add" onclick="saveToCloud('left')">SAVE ENTRY</button>
+            <label>Maintenance / Delay Notes</label>
+            <input type="text" id="maint-left" placeholder="e.g. 15:00-15:30 Repair">
+            <button class="btn-add" id="btn-left" onclick="saveToCloud('left')">SAVE ENTRY</button>
             <div id="feed-left" class="live-feed"></div>
         </div>
 
@@ -72,8 +74,9 @@
                 <div class="time-box"><label>Start</label><input type="time" id="start-right"><button class="btn-now" onclick="setTime('start-right')">NOW</button></div>
                 <div class="time-box"><label>End</label><input type="time" id="end-right"><button class="btn-now" onclick="setTime('end-right')">NOW</button></div>
             </div>
-            <input type="text" id="maint-right" placeholder="Maintenance/Notes (Optional)">
-            <button class="btn-add" onclick="saveToCloud('right')">SAVE ENTRY</button>
+            <label>Maintenance / Delay Notes</label>
+            <input type="text" id="maint-right" placeholder="e.g. 15:00-15:30 Repair">
+            <button class="btn-add" id="btn-right" onclick="saveToCloud('right')">SAVE ENTRY</button>
             <div id="feed-right" class="live-feed"></div>
         </div>
     </div>
@@ -125,6 +128,7 @@
     }
 
     function calculateDuration(s, e) {
+        if(!s || !e) return "0:00:00";
         let start = new Date(0,0,0, ...s.split(':'));
         let end = new Date(0,0,0, ...e.split(':'));
         if (end < start) end.setDate(end.getDate() + 1);
@@ -133,6 +137,7 @@
     }
 
     function saveToCloud(side) {
+        const btn = document.getElementById(`btn-${side}`);
         const p = document.getElementById(`pName-${side}`).value.trim();
         const s = document.getElementById(`start-${side}`).value;
         const e = document.getElementById(`end-${side}`).value;
@@ -141,32 +146,48 @@
         const tngB = document.getElementById(`tong-${side}`);
         const trkB = document.getElementById(`trunk-${side}`);
         const tLabel = tngB.options[tngB.selectedIndex].text;
-        const maint = document.getElementById(`maint-${side}`).value;
+        const maintBox = document.getElementById(`maint-${side}`);
+        const maintValue = maintBox.value.trim();
 
-        if(!p || !s || !e) return alert("Missing Pilot Name or Times!");
+        if(!p || !s || !e) return alert("Please fill in Pilot Name and Times.");
+
+        btn.disabled = true;
+        btn.innerText = "SAVING...";
 
         const path = `logs/${robot}/${dateStr}/${side}/${tLabel.replace(/ /g, '_')}`;
         
         db.ref(path).once('value').then((snap) => {
             let data = snap.val() || { tongLabel: tLabel, rawStart: s, pilotStats: {}, maint: "" };
+            
             data.pilotStats[p] = (data.pilotStats[p] || 0) + 1;
             data.endAMPM = formatAMPM(e);
             data.rawEnd = e;
             data.duration = calculateDuration(data.rawStart, e);
-            if(maint) data.maint += (data.maint ? " | " : "") + maint;
+            
+            // Add maintenance if exists, clear the box immediately after
+            if(maintValue) {
+                data.maint = data.maint ? (data.maint + " | " + maintValue) : maintValue;
+            }
+
             return db.ref(path).set(data);
         }).then(() => {
+            // SUCCESS ACTIONS
             document.getElementById(`start-${side}`).value = e;
+            maintBox.value = ""; // <--- THE FIX: Clears the maintenance text box
+            
             if(trkB.selectedIndex < 8) {
                 trkB.selectedIndex++;
             } else {
                 if(tngB.selectedIndex < 8) {
                     tngB.selectedIndex++;
                     trkB.selectedIndex = 0;
-                    alert(`Rollover to ${tngB.options[tngB.selectedIndex].text}`);
                 }
             }
+            btn.disabled = false;
+            btn.innerText = "SAVE ENTRY";
         }).catch((error) => {
+            btn.disabled = false;
+            btn.innerText = "SAVE ENTRY";
             alert("Firebase Error: " + error.message);
         });
     }
@@ -184,7 +205,8 @@
                     const card = document.createElement('div');
                     card.className = 'data-card';
                     let pSum = Object.entries(entry.pilotStats).map(([n, c]) => `${n} (${c})`).join(', ');
-                    card.innerHTML = `<b>${entry.tongLabel}</b><br>Pilots: ${pSum}<br>End: ${entry.endAMPM}`;
+                    let maintDisplay = entry.maint ? `<br><span style="color:#dc3545; font-weight:bold;">⚠️ ${entry.maint}</span>` : "";
+                    card.innerHTML = `<b>${entry.tongLabel}</b><br>Pilots: ${pSum}<br>End: ${entry.endAMPM}${maintDisplay}`;
                     feed.appendChild(card);
                 });
             }
@@ -196,25 +218,25 @@
         const dateStr = document.getElementById('opDate').value;
         const cStart = formatAMPM(document.getElementById('cycleStartTime').value);
 
-        db.ref(`logs/${robot}/${dateStr}`).once('value', (snap) => {
+        db.ref(`logs/${robot}/${dateStr}`).once('value').then((snap) => {
             const data = snap.val();
-            if(!data) {
-                document.getElementById('summaryDisplay').style.display = 'none';
-                return alert("No data found for this Robot/Date.");
-            }
+            if(!data) return alert("No data found for this Robot/Date.");
 
-            let report = `ROBOT ID: ${robot} | DATE: ${dateStr}\nNote: Cycle started at ${cStart}\n\n`;
+            let report = `ROBOT ID: ${robot} | DATE: ${dateStr}\nCycle Start: ${cStart}\n\n`;
             ['left', 'right'].forEach(side => {
                 report += `${side.toUpperCase()} SIDE:\n`;
                 if(data[side]) {
                     Object.values(data[side]).forEach(item => {
-                        let pStrs = Object.entries(item.pilotStats).map(([n, c]) => `${n} (${c} trunk${c > 1 ? 's' : ''} done)`);
-                        report += `${item.tongLabel}:\nEnd: ${item.endAMPM}\nOverall Time: ${item.duration}\nPilots: ${pStrs.join(', ')}\n`;
-                        if(item.maint) report += `Maintenance: ${item.maint}\n`;
+                        let pStrs = Object.entries(item.pilotStats).map(([n, c]) => `${n} (${c} trunks)`);
+                        report += `${item.tongLabel}:\n`;
+                        report += `  - End: ${item.endAMPM}\n`;
+                        report += `  - Duration: ${item.duration}\n`;
+                        report += `  - Pilots: ${pStrs.join(', ')}\n`;
+                        if(item.maint) report += `  - MAINTENANCE: ${item.maint}\n`;
                         report += `\n`;
                     });
                 }
-                report += `========================================\n\n`;
+                report += `----------------------------------------\n\n`;
             });
 
             const disp = document.getElementById('summaryDisplay');
@@ -233,24 +255,16 @@
     function doubleWarningReset() {
         const robot = document.getElementById('robotId').value;
         const dateStr = document.getElementById('opDate').value;
-
-        if(confirm("⚠️ RESET CYCLE: This will PERMANENTLY DELETE all cloud data and summary for " + robot + " on " + dateStr + ". Are you sure?")) {
-            if(confirm("❗ FINAL WARNING: This action cannot be undone. All logs for this shift will be wiped. Proceed?")) {
-                
-                // 1. Delete from Firebase
+        if(confirm("⚠️ PERMANENTLY DELETE current cycle data?")) {
+            if(confirm("❗ FINAL CHECK: This will wipe the summary and database. Proceed?")) {
                 db.ref(`logs/${robot}/${dateStr}`).remove().then(() => {
-                    // 2. Hide Summary
                     document.getElementById('summaryDisplay').style.display = 'none';
-                    document.getElementById('summaryDisplay').innerText = "";
-
-                    // 3. Reset Dropdowns
-                    document.getElementById('tong-left').selectedIndex = 0;
-                    document.getElementById('trunk-left').selectedIndex = 0;
-                    document.getElementById('tong-right').selectedIndex = 0;
-                    document.getElementById('trunk-right').selectedIndex = 0;
-
-                    alert("Cycle reset! All data for this Robot/Date has been deleted.");
-                }).catch(e => alert("Delete failed: " + e.message));
+                    ['left', 'right'].forEach(s => {
+                        document.getElementById(`tong-${s}`).selectedIndex = 0;
+                        document.getElementById(`trunk-${s}`).selectedIndex = 0;
+                    });
+                    alert("Data Wiped.");
+                });
             }
         }
     }
